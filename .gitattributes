@@ -1,0 +1,6 @@
+# Keep text files LF everywhere (Windows checkouts included)
+* text=auto eol=lf
+# Binary assets must never be line-ending converted
+*.glb binary
+*.png binary
+*.jpg binary
