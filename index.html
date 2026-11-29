@@ -2,82 +2,73 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#151a17" />
-    <title>AdaptiveSpace XR — House Tour</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#121416" />
+    <title>The Dream House — Luxury Estate Restoration</title>
   </head>
   <body>
-    <canvas id="scene" tabindex="0" aria-label="3D house view"></canvas>
+    <canvas id="scene" tabindex="0" aria-label="3D view of the estate"></canvas>
 
-    <div id="hud" hidden>
-      <div id="room-box">
-        <div id="room-name"></div>
-        <div id="room-meta"></div>
-      </div>
-      <canvas id="minimap" aria-label="Floor plan minimap"></canvas>
-      <div id="prompt" hidden></div>
-      <div id="toast" role="status"></div>
-      <div id="hud-corner">
-        <button id="view-btn" type="button" title="Switch first / third person (V)" aria-label="Switch camera view"></button>
-        <button id="mute-btn" type="button" title="Mute / unmute (M)" aria-label="Mute audio"></button>
-        <span class="hint"><kbd>Esc</kbd> menu</span>
-      </div>
-    </div>
+    <div id="hud" hidden></div>
 
-    <div id="overlay" class="screen">
-      <div class="panel">
-        <header>
-          <p class="eyebrow">AdaptiveSpace XR</p>
-          <h1 id="panel-title">House Tour</h1>
-          <p class="lede" id="panel-lede">
-            Explore a furnished single-storey home in third person. Walk up the garden path, open the front
-            door and wander through the hall, living room, kitchen, bedroom, bathroom and study.
-          </p>
+    <div id="title" class="screen" role="dialog" aria-labelledby="title-heading">
+      <div class="title-vignette" aria-hidden="true"></div>
+      <div class="title-main">
+        <p class="eyebrow title-eyebrow"><span class="eyebrow-line"></span>AdaptiveSpace · Estate Restoration</p>
+        <h1 id="title-heading" class="display title-h1">The Dream <em>House</em></h1>
+        <p class="title-lede" id="title-lede">A forgotten riverside mansion waits behind its gates. Restore it piece by piece, choose every design, and make it your home.</p>
+        <div class="title-stats" id="title-stats" hidden></div>
+        <div class="menu-buttons">
+          <button id="start-btn" type="button" class="btn primary big" disabled><span class="spinner"></span><span>Loading…</span></button>
+          <div class="menu-row">
+            <button id="btn-new" type="button" class="btn ghost">New game</button>
+            <button id="btn-save" type="button" class="btn ghost">Save</button>
+            <button id="btn-load" type="button" class="btn ghost">Load</button>
+          </div>
+          <div class="menu-row">
+            <button id="btn-settings" type="button" class="btn ghost">Settings</button>
+            <button id="btn-controls" type="button" class="btn ghost">Controls</button>
+          </div>
+        </div>
+        <p class="note" id="load-note"></p>
+      </div>
+
+      <aside class="title-side glass" id="title-side" hidden aria-label="Settings and controls">
+        <header class="side-head">
+          <nav class="tabs small">
+            <button type="button" class="tab" data-tab="settings">Settings</button>
+            <button type="button" class="tab" data-tab="controls">Controls</button>
+          </nav>
+          <button type="button" class="icon-btn side-close" aria-label="Close">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
         </header>
-
-        <section class="controls" aria-label="Controls">
-          <h2>Controls</h2>
-          <dl>
-            <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Walk and strafe</dd></div>
-            <div><dt><kbd>&uarr;</kbd><kbd>&darr;</kbd> <kbd>&larr;</kbd><kbd>&rarr;</kbd></dt><dd>Walk forward/back, turn left/right</dd></div>
-            <div><dt><kbd>Shift</kbd></dt><dd>Hold to run</dd></div>
-            <div><dt>Mouse</dt><dd>Look around (click the view to capture the mouse)</dd></div>
-            <div><dt>Scroll wheel</dt><dd>Zoom camera in / out (third person)</dd></div>
-            <div><dt><kbd>V</kbd></dt><dd>Switch first- / third-person view</dd></div>
-            <div><dt><kbd>E</kbd></dt><dd>Open / close the nearest door</dd></div>
-            <div><dt><kbd>L</kbd></dt><dd>Switch the lights in the current room</dd></div>
-            <div><dt><kbd>M</kbd></dt><dd>Mute / unmute</dd></div>
-            <div><dt><kbd>Esc</kbd></dt><dd>Pause and open this menu</dd></div>
-          </dl>
+        <section data-pane="settings" class="settings-pane">
+          <h3 class="field-group-title">Audio</h3>
+          <label class="field"><span class="field-label">Master <output id="set-master-v"></output></span><input type="range" id="set-master" min="0" max="1" step="0.05" /></label>
+          <label class="field"><span class="field-label">Ambience <output id="set-ambience-v"></output></span><input type="range" id="set-ambience" min="0" max="1" step="0.05" /></label>
+          <label class="field"><span class="field-label">Effects <output id="set-effects-v"></output></span><input type="range" id="set-effects" min="0" max="1" step="0.05" /></label>
+          <label class="field"><span class="field-label">Music <output id="set-music-v"></output></span><input type="range" id="set-music" min="0" max="1" step="0.05" /></label>
+          <label class="switch"><input type="checkbox" id="set-muted" /><i></i><span>Mute all audio (N)</span></label>
+          <h3 class="field-group-title">Controls &amp; view</h3>
+          <label class="field"><span class="field-label">Mouse sensitivity <output id="set-sensitivity-v"></output></span><input type="range" id="set-sensitivity" min="0.3" max="2.5" step="0.1" /></label>
+          <label class="field"><span class="field-label">Camera view</span>
+            <select id="set-view"><option value="third">Third person (follow)</option><option value="first">First person (eye level)</option></select></label>
+          <label class="switch"><input type="checkbox" id="set-guide" /><i></i><span>Show control guide</span></label>
+          <h3 class="field-group-title">Graphics</h3>
+          <label class="field"><span class="field-label">Quality</span>
+            <select id="set-quality"><option value="high">High — ambient occlusion, bloom, soft shadows</option><option value="low">Low — faster, for integrated graphics</option></select></label>
         </section>
-
-        <section class="settings" aria-label="Settings">
-          <h2>Settings</h2>
-          <label>Master volume <input type="range" id="vol-master" min="0" max="1" step="0.05" /></label>
-          <label>Ambience <input type="range" id="vol-ambience" min="0" max="1" step="0.05" /></label>
-          <label>Effects <input type="range" id="vol-effects" min="0" max="1" step="0.05" /></label>
-          <label class="check"><input type="checkbox" id="mute" /> Mute all audio</label>
-          <label>Mouse sensitivity <input type="range" id="sensitivity" min="0.3" max="2.5" step="0.1" /></label>
-          <label>Camera view
-            <select id="view">
-              <option value="third">Third person (follow camera)</option>
-              <option value="first">First person (eye level)</option>
-            </select>
-          </label>
-          <label>Graphics
-            <select id="quality">
-              <option value="high">High: ambient occlusion, bloom, sharp shadows</option>
-              <option value="low">Low: faster, for laptops with integrated graphics</option>
-            </select>
-          </label>
+        <section data-pane="controls" hidden>
+          <dl class="controls-list" id="controls-list"></dl>
         </section>
-
-        <footer>
-          <button id="start-btn" type="button" disabled>Loading…</button>
-          <p class="note" id="load-note"></p>
-        </footer>
-      </div>
+      </aside>
     </div>
+
+    <div id="panel-layer"></div>
+    <div id="toasts" aria-live="polite"></div>
+    <div id="celebrate" aria-live="polite"></div>
+    <div id="fade" aria-hidden="true"></div>
 
     <script type="module" src="/src/main.js"></script>
   </body>

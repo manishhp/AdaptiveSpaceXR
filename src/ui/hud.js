@@ -1,147 +1,207 @@
-// In-game overlay: current room label, interaction prompt, toasts and a minimap
-// drawn from the same layout data as the 3D house.
-import { rooms, walls, porch, path } from '../world/layout.js';
+// In-game HUD: room card with completion, house ring + stage, objective,
+// interaction prompt key-caps, hint line, crosshair, quick buttons, time &
+// weather indicator, control guide.
+import { roomAt, zoneAt } from '../world/zones.js';
+import { esc, pct, fmtHour, phaseOf, setRing, ring } from './dom.js';
+import { icon, WEATHER_ICON } from './icons.js';
 
-const FLOOR_NAMES = { oak: 'Oak floor', walnut: 'Walnut floor', carpet: 'Carpet', kitchenTile: 'Stone tile', bathTile: 'Ceramic tile' };
-const FLOOR_COLORS = { oak: '#b98f5e', walnut: '#7a5537', carpet: '#9aa3ad', kitchenTile: '#c9c2b4', bathTile: '#a9c4c8' };
+const PHASE_LABEL = { dawn: 'Dawn', morning: 'Morning', noon: 'Midday', afternoon: 'Afternoon', sunset: 'Sunset', evening: 'Evening', night: 'Night' };
+const WEATHER_LABEL = { sunny: 'Clear', cloudy: 'Cloudy', rain: 'Rain', heavyRain: 'Downpour', fog: 'Fog', storm: 'Storm' };
 
-export class Hud {
-  constructor() {
-    this.root = document.getElementById('hud');
-    this.roomName = document.getElementById('room-name');
-    this.roomMeta = document.getElementById('room-meta');
-    this.prompt = document.getElementById('prompt');
-    this.toastEl = document.getElementById('toast');
-    this.map = document.getElementById('minimap');
-    this.g = this.map.getContext('2d');
-    this.currentRoom = undefined;
-    this.toastTimer = 0;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cssW = 232, cssH = 208;
-    this.map.width = cssW * dpr;
-    this.map.height = cssH * dpr;
-    this.map.style.width = `${cssW}px`;
-    this.map.style.height = `${cssH}px`;
-    this.g.scale(dpr, dpr);
-    // world window shown on the map
-    this.view = { x0: -1, z0: -1, scale: 12.5, w: cssW, h: cssH };
-  }
+export function createHud(ctx, ui) {
+  const { bus, state, settings } = ctx;
+  const root = document.getElementById('hud');
+  root.innerHTML = `
+    <div class="hud-room glass" aria-live="polite">
+      <p class="eyebrow hud-room-eyebrow"></p>
+      <h2 class="display hud-room-name">The Estate</h2>
+      <div class="hud-room-bar"><i></i></div>
+      <p class="hud-room-meta"></p>
+    </div>
+    <div class="hud-objective glass"><span class="obj-icon">${icon('flag')}</span><div><p class="eyebrow">Objective</p><p class="obj-text"></p></div></div>
+    <div class="hud-top-right">
+      <div class="hud-env glass" title="Time & weather (T)"><span class="env-icon"></span><span class="env-time">--:--</span><span class="env-label"></span></div>
+      <button type="button" class="hud-house glass" title="House menu (Tab)" aria-label="House renovation progress">
+        ${ring(0, 'hud-ring')}<span class="hud-house-pct">0%</span>
+        <span class="hud-house-text"><span class="eyebrow">Stage <b class="hud-stage">1</b> / 14</span><span class="hud-stage-name"></span></span>
+      </button>
+    </div>
+    <nav class="hud-buttons glass" aria-label="Quick actions">
+      <button type="button" data-act="menu" title="House menu (Tab)">${icon('grid')}</button>
+      <button type="button" data-act="map" title="Map (M)">${icon('map')}</button>
+      <button type="button" data-act="time" title="Time & weather (T)">${icon('clock')}</button>
+      <button type="button" data-act="wardrobe" title="Wardrobe (K)">${icon('hanger')}</button>
+      <button type="button" data-act="view" title="Camera view (V)" class="view-btn">${icon('view')}<span class="view-label">3rd</span></button>
+      <button type="button" data-act="mute" title="Mute (N)" class="mute-btn"></button>
+      <button type="button" data-act="pause" title="Pause menu (Esc)">${icon('pause')}</button>
+    </nav>
+    <div class="hud-guide glass">
+      <button type="button" class="guide-close" aria-label="Hide control guide">${icon('close')}</button>
+      <dl>
+        <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Move</dd></div>
+        <div><dt><kbd>E</kbd></dt><dd>Interact</dd></div>
+        <div><dt><kbd>R</kbd> / click</dt><dd>Renovate</dd></div>
+        <div><dt><kbd>Tab</kbd></dt><dd>House menu</dd></div>
+        <div><dt><kbd>M</kbd></dt><dd>Map</dd></div>
+        <div><dt><kbd>V</kbd></dt><dd>Camera</dd></div>
+        <div><dt><kbd>T</kbd> <kbd>K</kbd></dt><dd>Time · Wardrobe</dd></div>
+      </dl>
+    </div>
+    <div class="crosshair" aria-hidden="true"></div>
+    <div class="hud-bottom">
+      <p class="hud-hint" hidden></p>
+      <div class="hud-prompt" hidden></div>
+    </div>`;
+  const $ = (s) => root.querySelector(s);
+  const roomName = $('.hud-room-name'), roomEyebrow = $('.hud-room-eyebrow'), roomBar = $('.hud-room-bar i'), roomMeta = $('.hud-room-meta');
+  const promptEl = $('.hud-prompt'), hintEl = $('.hud-hint'), objText = $('.obj-text');
+  const cross = $('.crosshair'), guide = $('.hud-guide');
 
-  show(v) { this.root.hidden = !v; }
-
-  setRoom(room) {
-    if (room === this.currentRoom) return;
-    this.currentRoom = room;
-    if (room) {
-      const w = (room.x1 - room.x0).toFixed(1), d = (room.z1 - room.z0).toFixed(1);
-      this.roomName.textContent = room.name;
-      this.roomMeta.textContent = `${w} × ${d} m · ${FLOOR_NAMES[room.floor]} · ${room.blurb}`;
-    } else {
-      this.roomName.textContent = 'Garden';
-      this.roomMeta.textContent = 'Follow the path to the front door';
-    }
-    const box = this.roomName.parentElement;
+  let area = null; // { id, name, stage }
+  function setArea(room, zone) {
+    const r = room || zone || null;
+    const id = r?.id || null;
+    if (area?.id === id && area) return refreshArea();
+    area = r ? { id, name: r.name, stage: ctx.progress?.stageOf(id) ?? r.stage ?? 1, blurb: r.blurb || '' } : null;
+    const box = $('.hud-room');
     box.classList.remove('pulse');
-    void box.offsetWidth; // restart the CSS animation
+    void box.offsetWidth;
     box.classList.add('pulse');
+    refreshArea();
+    bus.emit('ui:area', area);
   }
-
-  setPrompt(lines) {
-    this.prompt.innerHTML = lines.map(([key, text]) => `<div><kbd>${key}</kbd>${text}</div>`).join('');
-    this.prompt.hidden = lines.length === 0;
-  }
-
-  toast(text) {
-    this.toastEl.textContent = text;
-    this.toastEl.classList.add('show');
-    clearTimeout(this.toastTimer);
-    this.toastTimer = setTimeout(() => this.toastEl.classList.remove('show'), 1600);
-  }
-
-  drawMap(player, heading, cameraYaw, doors) {
-    const g = this.g, v = this.view;
-    const X = (x) => (x - v.x0) * v.scale;
-    const Z = (z) => (z - v.z0) * v.scale;
-    g.clearRect(0, 0, v.w, v.h);
-    g.fillStyle = 'rgba(28,40,30,0.55)';
-    g.fillRect(0, 0, v.w, v.h);
-    // porch and path
-    g.fillStyle = 'rgba(160,150,135,0.7)';
-    g.fillRect(X(porch.x0), Z(porch.z0), (porch.x1 - porch.x0) * v.scale, (porch.z1 - porch.z0) * v.scale);
-    g.fillRect(X(path.x0), Z(path.z0), (path.x1 - path.x0) * v.scale, (path.z1 - path.z0) * v.scale);
-    // rooms
-    for (const r of rooms) {
-      g.fillStyle = FLOOR_COLORS[r.floor];
-      g.globalAlpha = r === this.currentRoom ? 0.95 : 0.55;
-      g.fillRect(X(r.x0), Z(r.z0), (r.x1 - r.x0) * v.scale, (r.z1 - r.z0) * v.scale);
+  function refreshArea() {
+    if (!area) {
+      roomName.textContent = 'The Estate';
+      roomEyebrow.textContent = 'Luxury Dream House';
+      roomBar.style.width = `${(ctx.progress?.houseProgress() || 0) * 100}%`;
+      roomMeta.textContent = 'Explore the grounds';
+      return;
     }
-    g.globalAlpha = 1;
-    // walls with gaps for doors/arches; windows in light blue
-    for (const w of walls) {
-      const horiz = w.a[1] === w.b[1];
-      const c = horiz ? w.a[1] : w.a[0];
-      const s0 = horiz ? w.a[0] : w.a[1], s1 = horiz ? w.b[0] : w.b[1];
-      const ops = [...w.openings].sort((a, b) => a.at - b.at);
-      const seg = (a, b, style, width) => {
-        g.strokeStyle = style;
-        g.lineWidth = width;
-        g.beginPath();
-        if (horiz) { g.moveTo(X(a), Z(c)); g.lineTo(X(b), Z(c)); } else { g.moveTo(X(c), Z(a)); g.lineTo(X(c), Z(b)); }
-        g.stroke();
-      };
-      let cur = s0;
-      for (const o of ops) {
-        const a = o.at - o.w / 2, b = o.at + o.w / 2;
-        seg(cur, a, '#f3efe6', w.ext ? 3 : 2);
-        if (o.kind === 'window') seg(a, b, '#8fd3ff', 2);
-        cur = b;
+    const prog = ctx.progress;
+    const unlocked = prog ? prog.isUnlocked(area.id) : true;
+    const c = prog?.roomCounts(area.id) || { done: 0, total: 0 };
+    const p = c.total ? c.done / c.total : 0;
+    roomName.textContent = area.name;
+    roomEyebrow.innerHTML = unlocked ? `Stage ${area.stage}` : `${icon('lock', 'ico-inline')}Locked · stage ${area.stage}`;
+    roomBar.style.width = `${p * 100}%`;
+    roomMeta.textContent = c.total ? `${pct(p)} restored · ${c.done}/${c.total} pieces` : (area.blurb || '');
+  }
+
+  function refreshHouse() {
+    const prog = ctx.progress;
+    if (!prog) return;
+    const hp = prog.houseProgress();
+    setRing($('.hud-ring'), hp);
+    $('.hud-house-pct').textContent = pct(hp);
+    $('.hud-stage').textContent = prog.stage;
+    $('.hud-stage-name').textContent = prog.stageName(prog.stage);
+    const rem = prog.remainingKeys();
+    const keys = prog.keySlots(prog.stage);
+    if (prog.stage >= prog.lastStage && !rem.length) objText.textContent = prog.houseProgress() >= 1 ? 'The dream house is complete. Enjoy your estate.' : 'Every area is open — finish restoring the estate.';
+    else if (rem.length) {
+      const next = rem[0];
+      objText.innerHTML = `Restore the ${esc(ctx.progress.stageName(prog.stage))}: <b>${esc(next.label || next.category)}</b> <span class="muted">(${keys.length - rem.length}/${keys.length})</span>`;
+    } else objText.textContent = `Explore the ${prog.stageName(prog.stage)}`;
+    refreshArea();
+  }
+
+  // ---------------------------------------------------------- prompt / hint
+  let prompt = null;
+  function renderPrompt(p) {
+    prompt = p;
+    if (!p || !p.actions?.length || ctx.input.modal > 0) { promptEl.classList.remove('show'); promptEl.hidden = !p; if (!p) promptEl.innerHTML = ''; return; }
+    promptEl.hidden = false;
+    promptEl.innerHTML = (p.title ? `<span class="prompt-title">${esc(p.title)}</span>` : '')
+      + p.actions.map((a) => `<span class="prompt-action ${a.disabled ? 'disabled' : ''}"><kbd>${esc(a.key)}</kbd><span>${esc(a.label)}</span>${a.hint ? `<em>${esc(a.hint)}</em>` : ''}</span>`).join('');
+    requestAnimationFrame(() => promptEl.classList.add('show'));
+  }
+  bus.on('prompt', renderPrompt);
+  bus.on('input:modal', () => renderPrompt(prompt));
+  bus.on('hud:hint', (t) => {
+    if (t) { hintEl.textContent = t; hintEl.hidden = false; requestAnimationFrame(() => hintEl.classList.add('show')); } else { hintEl.classList.remove('show'); hintEl.hidden = true; }
+  });
+
+  // ---------------------------------------------------------- buttons
+  function refreshButtons() {
+    $('.mute-btn').innerHTML = icon(settings.muted ? 'mute' : 'sound');
+    const mode = ctx.rig?.mode || settings.view || 'third';
+    $('.view-label').textContent = mode === 'first' ? '1st' : mode === 'free' ? 'Free' : '3rd';
+    cross.classList.toggle('show', mode === 'first');
+    guide.hidden = !settings.showGuide;
+  }
+  root.querySelector('.hud-buttons').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'menu') ui.openHouseMenu();
+    else if (act === 'map') ui.openMap();
+    else if (act === 'time') ui.openTime();
+    else if (act === 'wardrobe') ui.openWardrobe();
+    else if (act === 'view') { ctx.rig?.cycleMode?.(); refreshButtons(); }
+    else if (act === 'mute') {
+      settings.muted = !settings.muted;
+      ctx.audio?.setMuted?.(settings.muted);
+      ctx.saveSettings?.();
+      bus.emit('settings:changed', settings);
+    } else if (act === 'pause') ctx.pauseGame();
+  });
+  $('.hud-house').addEventListener('click', () => ui.openHouseMenu());
+  $('.hud-env').addEventListener('click', () => ui.openTime());
+  $('.guide-close').addEventListener('click', () => { settings.showGuide = false; ctx.saveSettings?.(); bus.emit('settings:changed', settings); });
+
+  bus.on('camera:mode', (m) => { if (m) settings.view = m === 'free' ? settings.view : m; refreshButtons(); });
+  bus.on('settings:changed', refreshButtons);
+
+  // ---------------------------------------------------------- env indicator
+  let envT = 0;
+  function refreshEnv() {
+    const env = ctx.env;
+    const hour = env?.hour ?? state.env.time ?? 12;
+    const phase = env?.phase || phaseOf(hour);
+    const weather = env?.weather || state.env.weather || 'sunny';
+    const night = env?.isNight ?? (phase === 'night' || phase === 'evening');
+    $('.env-icon').innerHTML = icon(weather === 'sunny' ? (night ? 'moon' : 'sun') : WEATHER_ICON[weather] || 'sun');
+    $('.env-time').textContent = fmtHour(hour);
+    $('.env-label').textContent = `${PHASE_LABEL[phase] || ''} · ${WEATHER_LABEL[weather] || weather}`;
+  }
+  bus.on('env:time', refreshEnv);
+  bus.on('env:weather', refreshEnv);
+
+  // ---------------------------------------------------------- events
+  bus.on('room:enter', (p) => setArea(p?.room || null, p?.zone || null));
+  for (const ev of ['slot:renovated', 'stage:unlocked', 'game:loaded', 'game:reset']) bus.on(ev, refreshHouse);
+
+  let pollT = 0;
+  function update(dt) {
+    pollT += dt;
+    envT += dt;
+    if (envT > 1) { envT = 0; refreshEnv(); }
+    if (pollT > 0.4) {
+      pollT = 0;
+      // Fallback when room:enter is not emitted: derive from the player position.
+      const p = ctx.player?.position;
+      if (p) {
+        let room = ctx.player.room ?? roomAt(p.x, p.y, p.z);
+        let zone = ctx.player.zone ?? (room ? null : zoneAt(p.x, p.z));
+        if (typeof room === 'string') room = { id: room, name: ctx.progress?.areaName(room) };
+        if (typeof zone === 'string') zone = { id: zone, name: ctx.progress?.areaName(zone) };
+        const id = room?.id || zone?.id || null;
+        if (id !== (area?.id || null)) setArea(room, zone);
       }
-      seg(cur, s1, '#f3efe6', w.ext ? 3 : 2);
+      const mode = ctx.rig?.mode;
+      if (mode) cross.classList.toggle('show', mode === 'first');
     }
-    // doors: drawn as a short leaf line, swung when open
-    for (const d of doors) {
-      const p = d.pivot.position, a = d.pivot.rotation.y;
-      const len = d.closedBox.x1 - d.closedBox.x0 > d.closedBox.z1 - d.closedBox.z0
-        ? d.closedBox.x1 - d.closedBox.x0 : d.closedBox.z1 - d.closedBox.z0;
-      g.strokeStyle = d.t > 0.5 ? '#ffd27a' : '#c58b4a';
-      g.lineWidth = 2;
-      g.beginPath();
-      g.moveTo(X(p.x), Z(p.z));
-      g.lineTo(X(p.x + Math.cos(a) * len), Z(p.z - Math.sin(a) * len));
-      g.stroke();
-    }
-    // labels
-    g.font = '600 9px system-ui, sans-serif';
-    g.textAlign = 'center';
-    g.fillStyle = 'rgba(20,20,20,0.85)';
-    for (const r of rooms) {
-      const short = r.name.replace(' & Dining', '').replace('Entrance ', '');
-      g.fillText(short, X((r.x0 + r.x1) / 2), Z((r.z0 + r.z1) / 2) + 3);
-    }
-    // player (clamped to the map edge when far outside)
-    const px = Math.min(Math.max(X(player.x), 8), v.w - 8);
-    const pz = Math.min(Math.max(Z(player.z), 8), v.h - 8);
-    // view cone
-    g.fillStyle = 'rgba(255,255,255,0.18)';
-    g.beginPath();
-    g.moveTo(px, pz);
-    const fa = Math.atan2(-Math.sin(cameraYaw), -Math.cos(cameraYaw));
-    for (const da of [-0.55, 0.55]) {
-      g.lineTo(px + Math.sin(fa + da) * 34, pz + Math.cos(fa + da) * 34);
-    }
-    g.closePath();
-    g.fill();
-    g.save();
-    g.translate(px, pz);
-    g.rotate(-heading);
-    g.fillStyle = '#ff6b4a';
-    g.strokeStyle = '#fff';
-    g.lineWidth = 1.5;
-    g.beginPath();
-    g.moveTo(0, 7); g.lineTo(5, -5); g.lineTo(0, -2); g.lineTo(-5, -5);
-    g.closePath();
-    g.fill();
-    g.stroke();
-    g.restore();
   }
+
+  refreshButtons();
+  refreshHouse();
+  refreshEnv();
+  setArea(null, null);
+
+  return {
+    show(v) { root.hidden = !v; root.classList.toggle('visible', v); },
+    refresh() { refreshHouse(); refreshButtons(); refreshEnv(); },
+    update,
+  };
 }
